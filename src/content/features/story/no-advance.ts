@@ -1,4 +1,5 @@
 import { STORY_CONTROL_LABELS } from '@shared/config/instagram';
+import { isExtensionContextValid } from '@shared/contracts/messages';
 import { currentRoute, onRouteChange, type Route } from '../../core/router';
 import type { StoryFeature } from './toolbar';
 
@@ -39,11 +40,16 @@ function findFill(near: Element): HTMLElement | null {
 }
 
 function progressOf(fill: HTMLElement): number | null {
-  const w = fill.getBoundingClientRect().width;
-  if (!w) return null;
-  const t = getComputedStyle(fill).transform;
-  const tx = t === 'none' ? 0 : new DOMMatrixReadOnly(t).m41;
-  return Math.min(1, Math.max(0, 1 + tx / w));
+  try {
+    const w = fill.getBoundingClientRect().width;
+    if (!w) return null;
+    const t = getComputedStyle(fill).transform;
+    const tx = !t || t === 'none' ? 0 : new DOMMatrixReadOnly(t).m41;
+    if (!Number.isFinite(tx)) return null;
+    return Math.min(1, Math.max(0, 1 + tx / w));
+  } catch {
+    return null;
+  }
 }
 
 export const storyNoAdvance: StoryFeature = {
@@ -56,43 +62,50 @@ export const storyNoAdvance: StoryFeature = {
     let held: { fill: HTMLElement; href: string; confirmed: boolean; released: boolean; clickedAt: number } | null = null;
 
     const tick = () => {
+      if (!isExtensionContextValid()) {
+        frame = 0;
+        return;
+      }
       frame = requestAnimationFrame(tick);
-      const toggle = findToggle();
-      const fill = toggle && findFill(toggle.btn);
-      const p = fill && progressOf(fill);
-      if (!toggle || !fill || p == null) return;
-      const now = performance.now();
+      try {
+        const toggle = findToggle();
+        const fill = toggle && findFill(toggle.btn);
+        const p = fill && progressOf(fill);
+        if (!toggle || !fill || p == null) return;
+        const now = performance.now();
 
-      if (held && (held.fill !== fill || held.href !== location.href || p < 0.5)) {
-        if (held.confirmed && !held.released && toggle.state === 'paused') toggle.btn.click();
-        held = null;
-        anchor = null;
-        rate = 0;
-        return;
-      }
-      if (held) {
-        if (toggle.state === 'paused') held.confirmed = true;
-        else if (held.confirmed) held.released = true;
-        else if (now - held.clickedAt > RETRY_MS) {
-          toggle.btn.click();
-          held.clickedAt = now;
+        if (held && (held.fill !== fill || held.href !== location.href || p < 0.5)) {
+          if (held.confirmed && !held.released && toggle.state === 'paused') toggle.btn.click();
+          held = null;
+          anchor = null;
+          rate = 0;
+          return;
         }
-        return;
-      }
+        if (held) {
+          if (toggle.state === 'paused') held.confirmed = true;
+          else if (held.confirmed) held.released = true;
+          else if (now - held.clickedAt > RETRY_MS) {
+            toggle.btn.click();
+            held.clickedAt = now;
+          }
+          return;
+        }
 
-      if (!anchor || anchor.fill !== fill || p < anchor.p) {
-        anchor = { fill, p, t: now };
-        rate = 0;
-      } else if (now - anchor.t >= SAMPLE_MS) {
-        if (p > anchor.p) rate = (p - anchor.p) / (now - anchor.t);
-        anchor = { fill, p, t: now };
-      }
+        if (!anchor || anchor.fill !== fill || p < anchor.p) {
+          anchor = { fill, p, t: now };
+          rate = 0;
+        } else if (now - anchor.t >= SAMPLE_MS) {
+          if (p > anchor.p) rate = (p - anchor.p) / (now - anchor.t);
+          anchor = { fill, p, t: now };
+        }
 
-      if (toggle.state !== 'playing') return;
-      const msLeft = rate > 0 ? (1 - p) / rate : Infinity;
-      if (msLeft <= STOP_BEFORE_MS || p >= STOP_AT) {
-        toggle.btn.click();
-        held = { fill, href: location.href, confirmed: false, released: false, clickedAt: now };
+        if (toggle.state !== 'playing') return;
+        const msLeft = rate > 0 ? (1 - p) / rate : Infinity;
+        if (msLeft <= STOP_BEFORE_MS || p >= STOP_AT) {
+          toggle.btn.click();
+          held = { fill, href: location.href, confirmed: false, released: false, clickedAt: now };
+        }
+      } catch {
       }
     };
 

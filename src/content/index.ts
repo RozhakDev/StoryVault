@@ -72,15 +72,21 @@ async function triggerPopupSave(all: boolean): Promise<ActionResponse> {
 
 chrome.runtime.onMessage.addListener((msg: TabMessage, _sender, reply) => {
   if (msg?.type === 'GET_STORY_STATE') {
-    void getStoryState().then(reply);
+    void getStoryState()
+      .then(reply)
+      .catch(() => reply({ kind: 'other', trayCount: 0, hasMedia: false } satisfies StoryStateResponse));
     return true;
   }
   if (msg?.type === 'SAVE_ACTIVE_STORY') {
-    void triggerPopupSave(false).then(reply);
+    void triggerPopupSave(false)
+      .then(reply)
+      .catch((e) => reply({ ok: false, error: (e as Error)?.message || 'Save failed.' } satisfies ActionResponse));
     return true;
   }
   if (msg?.type === 'SAVE_ACTIVE_TRAY') {
-    void triggerPopupSave(true).then(reply);
+    void triggerPopupSave(true)
+      .then(reply)
+      .catch((e) => reply({ ok: false, error: (e as Error)?.message || 'Save failed.' } satisfies ActionResponse));
     return true;
   }
   return false;

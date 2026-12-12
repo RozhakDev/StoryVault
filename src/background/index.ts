@@ -19,43 +19,65 @@ function applySettings(s: StoryVaultSettings): void {
   }
 }
 
-async function getBlockedCount(): Promise<number> {
+async function readBlockedCount(): Promise<number> {
   try {
     const res = await chrome.storage.session.get(STORAGE_KEYS.blockedCount);
-    return Number(res[STORAGE_KEYS.blockedCount]) || 0;
+    const val = Number(res[STORAGE_KEYS.blockedCount]);
+    return Number.isFinite(val) && val > 0 ? Math.floor(val) : 0;
   } catch {
     return 0;
   }
 }
 
-async function setBlockedCount(next: number): Promise<number> {
-  await chrome.storage.session.set({ [STORAGE_KEYS.blockedCount]: next }).catch(() => {});
+async function writeBlockedCount(next: number): Promise<number> {
+  const safe = Number.isFinite(next) && next > 0 ? Math.floor(next) : 0;
+  await chrome.storage.session.set({ [STORAGE_KEYS.blockedCount]: safe }).catch(() => {});
+  return safe;
+}
+
+let counterChain: Promise<number> = Promise.resolve(0);
+
+function serializeCounter(op: () => Promise<number>): Promise<number> {
+  const next = counterChain.then(op, op);
+  counterChain = next.catch(() => 0);
   return next;
 }
 
 chrome.runtime.onMessage.addListener((msg: ExtensionMessage, _sender, reply) => {
-  if (msg?.type === 'DOWNLOAD_MEDIA') {
-    reply(enqueueDownloads(msg.payload.tasks));
+  if (!msg || typeof msg !== 'object') return false;
+
+  if (msg.type === 'DOWNLOAD_MEDIA') {
+    reply(enqueueDownloads(msg.payload?.tasks));
     return false;
   }
-  if (msg?.type === 'SEEN_BLOCKED') {
-    void getBlockedCount()
-      .then((n) => setBlockedCount(n + 1))
-      .then((count) => reply({ count } satisfies BlockedCountResponse));
+  if (msg.type === 'SEEN_BLOCKED') {
+    void serializeCounter(async () => writeBlockedCount((await readBlockedCount()) + 1))
+      .then((count) => reply({ count } satisfies BlockedCountResponse))
+      .catch(() => reply({ count: 0 } satisfies BlockedCountResponse));
     return true;
   }
-  if (msg?.type === 'GET_BLOCKED_COUNT') {
-    void getBlockedCount().then((count) => reply({ count } satisfies BlockedCountResponse));
+  if (msg.type === 'GET_BLOCKED_COUNT') {
+    void serializeCounter(readBlockedCount)
+      .then((count) => reply({ count } satisfies BlockedCountResponse))
+      .catch(() => reply({ count: 0 } satisfies BlockedCountResponse));
     return true;
   }
-  if (msg?.type === 'RESET_BLOCKED_COUNT') {
-    void setBlockedCount(0).then((count) => reply({ count } satisfies BlockedCountResponse));
+  if (msg.type === 'RESET_BLOCKED_COUNT') {
+    void serializeCounter(() => writeBlockedCount(0))
+      .then((count) => reply({ count } satisfies BlockedCountResponse))
+      .catch(() => reply({ count: 0 } satisfies BlockedCountResponse));
     return true;
   }
   return false;
 });
 
-chrome.runtime.onInstalled.addListener(async () => applySettings(await loadSettings()));
-chrome.runtime.onStartup.addListener(async () => applySettings(await loadSettings()));
+const syncStoredSettings = () => {
+  void loadSettings()
+    .then(applySettings)
+    .catch((e) => console.warn('[StoryVault] settings sync failed', e));
+};
+
+chrome.runtime.onInstalled.addListener(syncStoredSettings);
+chrome.runtime.onStartup.addListener(syncStoredSettings);
 onSettingsChanged(applySettings);
-loadSettings().then(applySettings);
+syncStoredSettings();

@@ -1,14 +1,16 @@
 import { LIMITS } from '@shared/config/constants';
+import { IG_ALLOWED_MEDIA_HOSTS } from '@shared/config/instagram';
 import type { StoryEntry, StoryMediaItem } from '@shared/contracts/types';
 import type { MediaEl } from '../../core/hover';
 import { currentRoute } from '../../core/router';
 import { isOwnUi } from '../../ui/shadow-ui';
 import { getReelItems, getUserId } from './api';
-import { cdnFileKey } from './media';
+import { cdnFileKey, extFromUrl } from './media';
 
 export interface StoryContext {
   el: MediaEl;
   reelId: (offline?: boolean) => Promise<string>;
+  username?: string;
   storyId?: string;
 }
 
@@ -21,6 +23,37 @@ function isStoryPreview(el: MediaEl): boolean {
   const r = el.getBoundingClientRect();
   const mid = innerWidth / 2;
   return r.right < mid || r.left > mid;
+}
+
+function isAllowedCdnUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && IG_ALLOWED_MEDIA_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
+
+function domImageFallback(ctx: StoryContext): StoryTarget | null {
+  if (!(ctx.el instanceof HTMLImageElement)) return null;
+  const url = ctx.el.currentSrc || ctx.el.src;
+  if (!url || !isAllowedCdnUrl(url)) return null;
+  const id = ctx.storyId || String(Math.floor(Date.now() / 1000));
+  const item: StoryMediaItem = {
+    url,
+    type: 'image',
+    width: ctx.el.naturalWidth || 0,
+    height: ctx.el.naturalHeight || 0,
+    ext: extFromUrl(url, 'jpg'),
+    id,
+  };
+  const story: StoryEntry = {
+    id,
+    username: ctx.username || 'instagram',
+    takenAt: Math.floor(Date.now() / 1000),
+    items: [item],
+  };
+  return { story, tray: [story] };
 }
 
 export function findActiveStoryMedia(): MediaEl | null {
@@ -51,11 +84,11 @@ export function contextFor(el: MediaEl): StoryContext | null {
 
   if (route.kind === 'stories' && route.username) {
     const username = route.username;
-    return { el, reelId: (offline) => getUserId(username, offline), storyId: route.storyId };
+    return { el, reelId: (offline) => getUserId(username, offline), username, storyId: route.storyId };
   }
   if (route.kind === 'highlight' && route.highlightId) {
     const id = `highlight:${route.highlightId}`;
-    return { el, reelId: async () => id };
+    return { el, reelId: async () => id, username: `highlight_${route.highlightId}` };
   }
   return null;
 }
@@ -89,8 +122,23 @@ export function matchIndex(items: StoryMediaItem[], el: MediaEl): number {
 }
 
 export async function resolveStory(ctx: StoryContext, offline = false): Promise<StoryTarget> {
-  const tray = await getReelItems(await ctx.reelId(offline), offline);
-  if (!tray.length) throw new Error('No stories found');
+  let tray: StoryEntry[];
+  try {
+    tray = await getReelItems(await ctx.reelId(offline), offline);
+  } catch (e) {
+    if (!offline) {
+      const fallback = domImageFallback(ctx);
+      if (fallback) return fallback;
+    }
+    throw e;
+  }
+  if (!tray.length) {
+    if (!offline) {
+      const fallback = domImageFallback(ctx);
+      if (fallback) return fallback;
+    }
+    throw new Error('No stories found');
+  }
   let i = ctx.storyId ? tray.findIndex((s) => s.id === ctx.storyId) : -1;
   if (i < 0) {
     const withItems = tray.flatMap((s, at) => (s.items[0] ? [{ item: s.items[0], at }] : []));
@@ -100,6 +148,12 @@ export async function resolveStory(ctx: StoryContext, offline = false): Promise<
     );
     i = j < 0 ? -1 : withItems[j].at;
   }
-  if (i < 0 && tray.length > 1) throw new Error("Couldn't identify the active story. It may have expired.");
+  if (i < 0 && tray.length > 1) {
+    if (!offline) {
+      const fallback = domImageFallback(ctx);
+      if (fallback) return fallback;
+    }
+    throw new Error("Couldn't identify the active story. It may have expired.");
+  }
   return { story: tray[Math.max(0, i)], tray };
 }

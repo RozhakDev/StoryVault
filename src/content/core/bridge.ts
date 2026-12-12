@@ -10,8 +10,15 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 const pageListeners = new Map<FromPageMessage['t'], Set<(m: FromPageMessage) => void>>();
 
 function post(m: ToPageMessage): void {
-  if (port) port.postMessage(m);
-  else outbox.push(m);
+  if (port) {
+    try {
+      port.postMessage(m);
+    } catch {
+      port = undefined;
+    }
+  } else {
+    outbox.push(m);
+  }
 }
 
 function onMessage(m: FromPageMessage): void {
@@ -24,15 +31,24 @@ function onMessage(m: FromPageMessage): void {
     else p.reject(new Error(m.error));
     return;
   }
-  pageListeners.get(m?.t)?.forEach((l) => l(m));
+  pageListeners.get(m?.t)?.forEach((l) => {
+    try {
+      l(m);
+    } catch {
+    }
+  });
 }
 
 export function connectPage(): void {
   acceptPort(window, (p) => {
     port = p;
     p.onmessage = (e) => onMessage(e.data as FromPageMessage);
-    p.postMessage({ t: 'init' } satisfies ToPageMessage);
-    for (const m of outbox.splice(0)) p.postMessage(m);
+    try {
+      p.postMessage({ t: 'init' } satisfies ToPageMessage);
+      for (const m of outbox.splice(0)) p.postMessage(m);
+    } catch {
+      port = undefined;
+    }
   });
 }
 

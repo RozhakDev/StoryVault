@@ -6,7 +6,7 @@ import {
   type BlockedCountResponse,
   type StoryStateResponse,
 } from '@shared/contracts/messages';
-import { loadSettings, saveSettings } from '@shared/storage/settings';
+import { loadSettings, saveSettings, type StoryVaultSettings } from '@shared/storage/settings';
 import { switchControl } from '@shared/ui/controls';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -20,13 +20,13 @@ function renderMode(stealth: boolean): void {
 }
 
 function renderBlockedCount(count: number): void {
-  $('blocked-count').textContent = String(count);
-  const label = count === 1 ? 'story view blocked this session' : 'story views blocked this session';
+  const safe = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+  const label = safe === 1 ? 'story view blocked this session' : 'story views blocked this session';
   $('blocked-text').replaceChildren(
-    Object.assign(document.createElement('strong'), { id: 'blocked-count', textContent: String(count) }),
+    Object.assign(document.createElement('strong'), { id: 'blocked-count', textContent: String(safe) }),
     ` ${label}`,
   );
-  ($('blocked-reset') as HTMLButtonElement).hidden = count <= 0;
+  ($('blocked-reset') as HTMLButtonElement).hidden = safe <= 0;
 }
 
 function showFeedback(text: string, isError = false): void {
@@ -34,6 +34,12 @@ function showFeedback(text: string, isError = false): void {
   el.textContent = text;
   el.classList.toggle('is-error', isError);
   el.hidden = !text;
+}
+
+function persistPatch(patch: Partial<StoryVaultSettings>): void {
+  void saveSettings(patch).catch(() => {
+    showFeedback('Could not save settings.', true);
+  });
 }
 
 function renderContextAction(tab: chrome.tabs.Tab | undefined, story: StoryStateResponse | null): void {
@@ -86,7 +92,7 @@ async function init(): Promise<void> {
   const [settings, blocked, tabs] = await Promise.all([
     loadSettings(),
     sendBackgroundMessage<BlockedCountResponse>({ type: 'GET_BLOCKED_COUNT' }).catch(() => ({ count: 0 })),
-    chrome.tabs.query({ active: true, currentWindow: true }),
+    chrome.tabs.query({ active: true, currentWindow: true }).catch(() => [] as chrome.tabs.Tab[]),
   ]);
 
   const tab = tabs[0];
@@ -94,7 +100,7 @@ async function init(): Promise<void> {
   renderMode(settings['stories.anon']);
   const setStealth = (next: boolean) => {
     renderMode(next);
-    void saveSettings({ 'stories.anon': next });
+    persistPatch({ 'stories.anon': next });
   };
   $('mode-stealth').addEventListener('click', () => setStealth(true));
   $('mode-standard').addEventListener('click', () => setStealth(false));
@@ -133,25 +139,31 @@ async function init(): Promise<void> {
 
   $('btn-open-ig').addEventListener('click', () => {
     if (tab?.id !== undefined && tab.url?.startsWith(IG_ORIGIN)) {
-      void chrome.tabs.reload(tab.id);
+      void chrome.tabs.reload(tab.id).catch(() => {});
     } else {
-      void chrome.tabs.create({ url: IG_ORIGIN });
+      void chrome.tabs.create({ url: IG_ORIGIN }).catch(() => {});
     }
     window.close();
   });
 
   $('download-switch').replaceChildren(
     switchControl('toggle-download', settings['stories.download'], 'Hover save toolbar', (v) => {
-      void saveSettings({ 'stories.download': v });
+      persistPatch({ 'stories.download': v });
     }),
   );
   $('noadvance-switch').replaceChildren(
     switchControl('toggle-noadvance', settings['stories.noAutoAdvance'], 'Pause at story end', (v) => {
-      void saveSettings({ 'stories.noAutoAdvance': v });
+      persistPatch({ 'stories.noAutoAdvance': v });
     }),
   );
 
-  $('version').textContent = `v${chrome.runtime.getManifest().version}`;
+  try {
+    $('version').textContent = `v${chrome.runtime.getManifest().version}`;
+  } catch {
+    $('version').textContent = '';
+  }
 }
 
-void init();
+init().catch(() => {
+  showFeedback('Could not load extension state.', true);
+});

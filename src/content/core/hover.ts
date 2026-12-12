@@ -26,7 +26,12 @@ function isMedia(e: Element): e is MediaEl {
 
 function emit(next: HoveredMedia | null): void {
   current = next;
-  listeners.forEach((l) => l(next));
+  listeners.forEach((l) => {
+    try {
+      l(next);
+    } catch {
+    }
+  });
 }
 
 function visibleRect(el: Element): DOMRect {
@@ -58,27 +63,30 @@ function sameRect(a: DOMRect, b: DOMRect): boolean {
 function evaluate(): void {
   frame = 0;
   if (!pointer) return;
-  const stack = document.elementsFromPoint(pointer.x, pointer.y);
-  const media = stack.find(isMedia);
-  const onOwnUi = stack.length > 0 && isOwnUi(stack[0]);
+  try {
+    const stack = document.elementsFromPoint(pointer.x, pointer.y);
+    const media = stack.find(isMedia);
+    const onOwnUi = stack.length > 0 && isOwnUi(stack[0]);
 
-  if (media) {
-    clearTimeout(hideTimer);
-    hideTimer = undefined;
-    const rect = visibleRect(media);
-    if (media !== current?.el || !sameRect(rect, current.rect)) emit({ el: media, rect });
-    return;
-  }
-  if (onOwnUi && current) {
-    clearTimeout(hideTimer);
-    hideTimer = undefined;
-    return;
-  }
-  if (current && hideTimer === undefined) {
-    hideTimer = window.setTimeout(() => {
+    if (media) {
+      clearTimeout(hideTimer);
       hideTimer = undefined;
-      emit(null);
-    }, TIMINGS.hoverHideMs);
+      const rect = visibleRect(media);
+      if (media !== current?.el || !sameRect(rect, current.rect)) emit({ el: media, rect });
+      return;
+    }
+    if (onOwnUi && current) {
+      clearTimeout(hideTimer);
+      hideTimer = undefined;
+      return;
+    }
+    if (current && hideTimer === undefined) {
+      hideTimer = window.setTimeout(() => {
+        hideTimer = undefined;
+        emit(null);
+      }, TIMINGS.hoverHideMs);
+    }
+  } catch {
   }
 }
 

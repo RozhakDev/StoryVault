@@ -67,12 +67,31 @@ describe('StoryVault background worker', () => {
     expect(c.action.setBadgeText).toHaveBeenCalledWith({ text: '' });
   });
 
-  it('tracks and resets blocked story views in session storage', async () => {
+  it('tracks and resets blocked story views in session storage without losing concurrent increments', async () => {
     await startWorker(fakeChrome());
     expect(await chrome.runtime.deliver({ type: 'GET_BLOCKED_COUNT' })).toEqual({ count: 0 });
-    expect(await chrome.runtime.deliver({ type: 'SEEN_BLOCKED' })).toEqual({ count: 1 });
-    expect(await chrome.runtime.deliver({ type: 'SEEN_BLOCKED' })).toEqual({ count: 2 });
-    expect(await chrome.runtime.deliver({ type: 'GET_BLOCKED_COUNT' })).toEqual({ count: 2 });
+    await Promise.all([
+      chrome.runtime.deliver({ type: 'SEEN_BLOCKED' }),
+      chrome.runtime.deliver({ type: 'SEEN_BLOCKED' }),
+      chrome.runtime.deliver({ type: 'SEEN_BLOCKED' }),
+    ]);
+    expect(await chrome.runtime.deliver({ type: 'GET_BLOCKED_COUNT' })).toEqual({ count: 3 });
     expect(await chrome.runtime.deliver({ type: 'RESET_BLOCKED_COUNT' })).toEqual({ count: 0 });
+  });
+
+  it('rejects empty or malformed download payloads safely', async () => {
+    await startWorker(fakeChrome());
+    expect(await chrome.runtime.deliver({ type: 'DOWNLOAD_MEDIA', payload: { tasks: [] } })).toEqual({
+      ok: false,
+      error: 'Nothing to download.',
+    });
+    expect(await chrome.runtime.deliver({ type: 'DOWNLOAD_MEDIA', payload: { tasks: [{ url: 123 }] } })).toEqual({
+      ok: false,
+      error: 'Invalid download payload.',
+    });
+    expect(await chrome.runtime.deliver({ type: 'DOWNLOAD_MEDIA', payload: {} })).toEqual({
+      ok: false,
+      error: 'Nothing to download.',
+    });
   });
 });

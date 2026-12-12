@@ -8,12 +8,19 @@ const active = new Set<number>();
 let pumping = false;
 
 export function isAllowedMediaUrl(url: string): boolean {
+  if (typeof url !== 'string' || !url) return false;
   try {
     const u = new URL(url);
     return u.protocol === 'https:' && IG_ALLOWED_MEDIA_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
   } catch {
     return false;
   }
+}
+
+function isValidTask(t: unknown): t is DownloadTask {
+  if (!t || typeof t !== 'object') return false;
+  const rec = t as Record<string, unknown>;
+  return typeof rec.url === 'string' && typeof rec.filename === 'string' && rec.filename.trim().length > 0;
 }
 
 function findBlockedTask(tasks: DownloadTask[]): DownloadTask | undefined {
@@ -23,13 +30,19 @@ function findBlockedTask(tasks: DownloadTask[]): DownloadTask | undefined {
 const restored = (async () => {
   try {
     const saved = (await chrome.storage.session.get(STORAGE_KEYS.downloadQueue))[STORAGE_KEYS.downloadQueue] as
-      | { queue: DownloadTask[]; active: number[] }
+      | { queue?: unknown; active?: unknown }
       | undefined;
-    if (!saved) return;
-    queue = [...saved.queue, ...queue];
-    for (const id of saved.active) {
-      const [item] = await chrome.downloads.search({ id });
-      if (item?.state === 'in_progress') active.add(id);
+    if (!saved || typeof saved !== 'object') return;
+    if (Array.isArray(saved.queue)) {
+      const valid = saved.queue.filter((t): t is DownloadTask => isValidTask(t) && isAllowedMediaUrl(t.url));
+      queue = [...valid, ...queue];
+    }
+    if (Array.isArray(saved.active)) {
+      for (const id of saved.active) {
+        if (typeof id !== 'number') continue;
+        const [item] = await chrome.downloads.search({ id });
+        if (item?.state === 'in_progress') active.add(id);
+      }
     }
   } catch (e) {
     console.warn('[StoryVault] download queue restore failed', e);
@@ -67,27 +80,38 @@ async function pump(): Promise<void> {
   }
 }
 
-export function enqueueDownloads(tasks: DownloadTask[]): DownloadResponse {
+export function enqueueDownloads(tasks: unknown): DownloadResponse {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    return { ok: false, error: 'Nothing to download.' };
+  }
+  if (!tasks.every(isValidTask)) {
+    return { ok: false, error: 'Invalid download payload.' };
+  }
   const blocked = findBlockedTask(tasks);
   if (blocked) {
     console.warn('[StoryVault] blocked download from', blocked.url.slice(0, 100));
     return { ok: false, error: 'StoryVault only downloads media from Instagram.' };
   }
-  restored.then(() => {
-    queue.push(...tasks);
-    persist();
-    pump();
-  });
+  void restored
+    .then(() => {
+      queue.push(...tasks);
+      persist();
+      return pump();
+    })
+    .catch((e) => console.warn('[StoryVault] enqueue failed', e));
   return { ok: true, count: tasks.length };
 }
 
 export function registerDownloadListeners(): void {
-  chrome.downloads.onChanged.addListener(async (delta) => {
+  chrome.downloads.onChanged.addListener((delta) => {
     const state = delta.state?.current;
     if (state !== 'complete' && state !== 'interrupted') return;
-    await restored;
-    if (active.delete(delta.id)) persist();
-    pump();
+    void restored
+      .then(() => {
+        if (active.delete(delta.id)) persist();
+        return pump();
+      })
+      .catch((e) => console.warn('[StoryVault] download change handler failed', e));
   });
-  restored.then(pump);
+  void restored.then(pump).catch((e) => console.warn('[StoryVault] initial pump failed', e));
 }

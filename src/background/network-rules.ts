@@ -44,13 +44,17 @@ function storySeenBlockRule(): chrome.declarativeNetRequest.Rule {
 }
 
 export function syncActionBadge(anonOn: boolean): void {
-  chrome.action.setBadgeText({ text: anonOn ? BADGE_CONFIG.anonText : '' });
-  chrome.action.setTitle({
-    title: anonOn ? BADGE_CONFIG.titleOn : BADGE_CONFIG.titleOff,
-  });
-  if (anonOn) {
-    chrome.action.setBadgeBackgroundColor({ color: BADGE_CONFIG.anonBgColor });
-    chrome.action.setBadgeTextColor({ color: BADGE_CONFIG.anonTextColor });
+  try {
+    chrome.action.setBadgeText({ text: anonOn ? BADGE_CONFIG.anonText : '' });
+    chrome.action.setTitle({
+      title: anonOn ? BADGE_CONFIG.titleOn : BADGE_CONFIG.titleOff,
+    });
+    if (anonOn) {
+      chrome.action.setBadgeBackgroundColor({ color: BADGE_CONFIG.anonBgColor });
+      chrome.action.setBadgeTextColor({ color: BADGE_CONFIG.anonTextColor });
+    }
+  } catch (e) {
+    console.warn('[StoryVault] badge sync failed', e);
   }
 }
 

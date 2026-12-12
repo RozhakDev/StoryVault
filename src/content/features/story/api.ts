@@ -1,5 +1,6 @@
 import { LIMITS, STORAGE_KEYS, TIMINGS } from '@shared/config/constants';
 import { IG_COOKIES, IG_ENDPOINTS, IG_STORAGE_KEYS } from '@shared/config/instagram';
+import { isExtensionContextValid } from '@shared/contracts/messages';
 import type { StoryEntry } from '@shared/contracts/types';
 import type { KnownUser } from '@shared/instagram/relay';
 import { bridge, bridgeSafe, onPage } from '../../core/bridge';
@@ -37,29 +38,46 @@ function stored(area: () => Storage, key: string): string | null {
 }
 
 function cookie(name: string): string | undefined {
-  return document.cookie
-    .split('; ')
-    .find((c) => c.startsWith(`${name}=`))
-    ?.slice(name.length + 1);
+  try {
+    return document.cookie
+      .split('; ')
+      .find((c) => c.startsWith(`${name}=`))
+      ?.slice(name.length + 1);
+  } catch {
+    return undefined;
+  }
 }
 
 const RATE_LIMIT_MSG = 'Instagram is rate-limiting requests. StoryVault paused for 30 minutes.';
 let cooldownUntil = 0;
 
-const cooldownLoaded = chrome.storage.local
-  .get(STORAGE_KEYS.rateLimitUntil)
-  .then((r) => (cooldownUntil = Math.max(cooldownUntil, Number(r[STORAGE_KEYS.rateLimitUntil]) || 0)))
-  .catch(() => 0);
-
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && STORAGE_KEYS.rateLimitUntil in changes) {
-    cooldownUntil = Number(changes[STORAGE_KEYS.rateLimitUntil].newValue) || 0;
+const cooldownLoaded = (async () => {
+  if (!isExtensionContextValid()) return 0;
+  try {
+    const r = await chrome.storage.local.get(STORAGE_KEYS.rateLimitUntil);
+    cooldownUntil = Math.max(cooldownUntil, Number(r[STORAGE_KEYS.rateLimitUntil]) || 0);
+    return cooldownUntil;
+  } catch {
+    return 0;
   }
-});
+})();
+
+try {
+  if (isExtensionContextValid()) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && STORAGE_KEYS.rateLimitUntil in changes) {
+        cooldownUntil = Number(changes[STORAGE_KEYS.rateLimitUntil].newValue) || 0;
+      }
+    });
+  }
+} catch {
+}
 
 function startCooldown(ms: number = TIMINGS.cooldownMs): void {
   cooldownUntil = Math.max(cooldownUntil, Date.now() + ms);
-  chrome.storage.local.set({ [STORAGE_KEYS.rateLimitUntil]: cooldownUntil }).catch(() => {});
+  if (isExtensionContextValid()) {
+    chrome.storage.local.set({ [STORAGE_KEYS.rateLimitUntil]: cooldownUntil }).catch(() => {});
+  }
 }
 
 async function assertNotCoolingDown(): Promise<void> {
@@ -94,12 +112,16 @@ async function igGet<T>(path: string): Promise<T> {
   }
   if (res.status === 401) throw new ApiError('Make sure you are logged in to Instagram.', 401);
   const text = await res.text();
-  let json: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    json = JSON.parse(text) as Record<string, unknown>;
+    parsed = JSON.parse(text);
   } catch {
     throw new ApiError(res.redirected ? 'Not logged in to Instagram.' : `Unexpected response (${res.status})`, res.status);
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new ApiError(`Unexpected response (${res.status})`, res.status);
+  }
+  const json = parsed as Record<string, unknown>;
   if (!res.ok || json.status === 'fail') {
     const msg = typeof json.message === 'string' ? json.message : `Request failed (${res.status})`;
     const limited = isRateLimited(json as FailBody);
@@ -128,6 +150,8 @@ async function profileIdFromPage(username: string): Promise<string | undefined> 
       const hit = profileIdFromHtml(html);
       if (hit) return hit;
     }
+  } catch {
+    return undefined;
   } finally {
     reader.cancel().catch(() => {});
   }
@@ -171,19 +195,24 @@ interface ReelsMediaResponse {
 const reelCache = new Map<string, { at: number; items: Promise<StoryEntry[]> }>();
 
 function reelStories(reel: Reel | undefined): StoryEntry[] {
-  const owner = reel?.user?.username;
-  return (reel?.items ?? []).map((m) => {
-    const story = normalizeStory(m);
-    if (owner && story.username === 'unknown') story.username = owner;
-    return story;
-  });
+  if (!reel || !Array.isArray(reel.items)) return [];
+  const owner = reel.user?.username;
+  return reel.items
+    .filter((m): m is ApiMedia => Boolean(m && typeof m === 'object'))
+    .map((m) => {
+      const story = normalizeStory(m);
+      if (owner && story.username === 'unknown') story.username = owner;
+      return story;
+    })
+    .filter((s) => s.items.length > 0);
 }
 
 async function fetchReel(reelId: string): Promise<StoryEntry[]> {
   await assertNotCoolingDown();
   try {
     const reel = await bridge<Reel | null>('reelMedia', { id: reelId }, TIMINGS.reelFetchTimeoutMs);
-    return reelStories(reel ?? undefined);
+    const stories = reelStories(reel ?? undefined);
+    if (stories.length) return stories;
   } catch (e) {
     if ((e as Error).message === 'RATE_LIMITED') {
       startCooldown();
@@ -191,12 +220,16 @@ async function fetchReel(reelId: string): Promise<StoryEntry[]> {
     }
   }
   const data = await igGet<ReelsMediaResponse>(`${IG_ENDPOINTS.restReelsMedia}?reel_ids=${encodeURIComponent(reelId)}`);
-  return reelStories(data.reels?.[reelId] ?? data.reels_media?.find((r) => r.id === reelId) ?? data.reels_media?.[0]);
+  const restReel =
+    data.reels?.[reelId] ??
+    (Array.isArray(data.reels_media) ? data.reels_media.find((r) => r.id === reelId) ?? data.reels_media[0] : undefined);
+  return reelStories(restReel);
 }
 
 async function loadReel(reelId: string, offline: boolean): Promise<StoryEntry[]> {
   const known = await bridgeSafe<Reel | null>('getReel', { id: reelId }, null);
-  if (known?.items?.length) return reelStories(known);
+  const stories = reelStories(known ?? undefined);
+  if (stories.length) return stories;
   if (offline) throw new NotLoaded();
   return fetchReel(reelId);
 }

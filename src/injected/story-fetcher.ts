@@ -27,8 +27,12 @@ const isCheckpointed = (res: Response): boolean =>
   res.redirected && IG_PATTERNS.challengeFullUrl.test(res.url);
 
 function cookie(name: string): string {
-  const hit = document.cookie.split('; ').find((c) => c.startsWith(`${name}=`));
-  return hit ? hit.slice(name.length + 1) : '';
+  try {
+    const hit = document.cookie.split('; ').find((c) => c.startsWith(`${name}=`));
+    return hit ? hit.slice(name.length + 1) : '';
+  } catch {
+    return '';
+  }
 }
 
 function jazoest(dtsg: string): string {
@@ -64,6 +68,29 @@ function sessionTokens(state: NetHookState): { fb_dtsg?: string; lsd?: string; r
   return out;
 }
 
+function buildFromTemplate(
+  state: NetHookState,
+  vars: Record<string, unknown>,
+  lsd: string,
+): { url: string; params: URLSearchParams; headers: Record<string, string> } | null {
+  const tpl = state.templates.get(IG_REEL_QUERY_NAME);
+  if (!tpl) return null;
+  try {
+    const params = new URLSearchParams(tpl.body);
+    const parsed = apply(natives.parse, JSON, [params.get('variables') ?? '{}']);
+    const old = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    params.set('variables', apply(natives.stringify, JSON, [{ ...old, ...vars }]));
+    for (const [k, v] of Object.entries(state.tokens)) if (params.has(k)) params.set(k, v);
+    if (params.has('__req')) params.set('__req', (++state.lastReq).toString(36));
+    const headers = { ...tpl.headers };
+    for (const k of Object.keys(headers)) if (/^x-fb-lsd$/i.test(k)) headers[k] = lsd;
+    return { url: tpl.url, params, headers };
+  } catch {
+    state.templates.delete(IG_REEL_QUERY_NAME);
+    return null;
+  }
+}
+
 export async function fetchStoryTray(
   id: string,
   state: NetHookState,
@@ -80,17 +107,12 @@ export async function fetchStoryTray(
   let url: string = IG_ENDPOINTS.graphql;
   let params: URLSearchParams;
   let headers: Record<string, string>;
-  const tpl = state.templates.get(IG_REEL_QUERY_NAME);
+  const fromTpl = buildFromTemplate(state, vars, t.lsd);
 
-  if (tpl) {
-    url = tpl.url;
-    params = new URLSearchParams(tpl.body);
-    const old = apply(natives.parse, JSON, [params.get('variables') ?? '{}']) as Record<string, unknown>;
-    params.set('variables', apply(natives.stringify, JSON, [{ ...old, ...vars }]));
-    for (const [k, v] of Object.entries(state.tokens)) if (params.has(k)) params.set(k, v);
-    if (params.has('__req')) params.set('__req', (++state.lastReq).toString(36));
-    headers = { ...tpl.headers };
-    for (const k of Object.keys(headers)) if (/^x-fb-lsd$/i.test(k)) headers[k] = t.lsd;
+  if (fromTpl) {
+    url = fromTpl.url;
+    params = fromTpl.params;
+    headers = fromTpl.headers;
   } else {
     params = new URLSearchParams({
       av: cookie(IG_COOKIES.userId),
@@ -124,8 +146,16 @@ export async function fetchStoryTray(
   const res = await nativeFetch(url, { method: 'POST', credentials: 'include', headers, body: params.toString() });
   if (res.status === 429 || isCheckpointed(res)) throw new Error('RATE_LIMITED');
   const text = await res.text();
-  const json = apply(natives.parse, JSON, [text.startsWith('for (;;);') ? text.slice(9) : text]) as GraphqlReelResponse;
-  if (json.errors?.length && !json.data) throw new Error(json.errors[0].message ?? 'GraphQL error');
-  const reels = json.data?.xdt_api__v1__feed__reels_media?.reels_media ?? [];
-  return reels.find((r) => String(r.id) === id) ?? reels[0] ?? null;
+  let parsed: unknown;
+  try {
+    parsed = apply(natives.parse, JSON, [text.startsWith('for (;;);') ? text.slice(9) : text]);
+  } catch {
+    throw new Error('INVALID_RESPONSE');
+  }
+  if (!parsed || typeof parsed !== 'object') throw new Error('INVALID_RESPONSE');
+  const json = parsed as GraphqlReelResponse;
+  if (json.errors?.length && !json.data) throw new Error(json.errors[0]?.message ?? 'GraphQL error');
+  const reels = json.data?.xdt_api__v1__feed__reels_media?.reels_media;
+  if (!Array.isArray(reels)) return null;
+  return reels.find((r) => String(r?.id) === id) ?? reels[0] ?? null;
 }
