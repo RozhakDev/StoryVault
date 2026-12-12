@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light" />
+    <meta name="darkreader-lock" />
+    <title>StoryVault</title>
+    <link rel="stylesheet" href="../shared/ui/tokens.css" />
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <header class="sv-header">
+      <div class="sv-brand">
+        <img class="sv-brand__icon" src="/icons/icon.svg" width="22" height="22" alt="" aria-hidden="true" />
+        <h1 class="sv-brand__name">StoryVault</h1>
+      </div>
+      <div id="status" class="sv-context" role="status">
+        <span class="sv-context__dot" aria-hidden="true"></span>
+        <span id="status-text" class="sv-context__text">Checking…</span>
+      </div>
+    </header>
+
+    <main class="sv-main">
+      <section class="sv-section" aria-labelledby="sec-mode">
+        <div class="sv-section__head">
+          <h2 id="sec-mode" class="sv-label">Privacy mode</h2>
+          <span id="mode-hint" class="sv-label-note">Views hidden</span>
+        </div>
+
+        <div class="sv-segment" role="radiogroup" aria-label="Story viewing mode">
+          <button id="mode-stealth" class="sv-segment__btn" type="button" role="radio" aria-checked="true">
+            <span class="sv-segment__dot" aria-hidden="true"></span>
+            <span>Stealth</span>
+          </button>
+          <button id="mode-standard" class="sv-segment__btn" type="button" role="radio" aria-checked="false">
+            <span>Standard</span>
+          </button>
+        </div>
+
+        <div class="sv-telemetry">
+          <div class="sv-telemetry__left">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3 5 6v6c0 5 3.5 8.5 7 9.5 3.5-1 7-4.5 7-9.5V6l-7-3Z" />
+              <path d="m9.5 12 1.7 1.7 3.8-3.8" />
+            </svg>
+            <span id="blocked-text"><strong id="blocked-count">0</strong> story views blocked this session</span>
+          </div>
+          <button id="blocked-reset" class="sv-link-btn" type="button" hidden>Reset</button>
+        </div>
+      </section>
+
+      <section class="sv-section" aria-labelledby="sec-action">
+        <h2 id="sec-action" class="sv-label">Quick action</h2>
+
+        <div id="action-story" class="sv-actions" hidden>
+          <button id="btn-save-one" class="sv-btn sv-btn--primary" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M5 21h14" />
+            </svg>
+            <span id="btn-save-one-label">Save current story</span>
+          </button>
+          <button id="btn-save-all" class="sv-btn sv-btn--secondary" type="button" hidden>
+            <span id="btn-save-all-label">Save all</span>
+          </button>
+        </div>
+
+        <div id="action-ig-idle" class="sv-empty" hidden>
+          Open any story or highlight on Instagram to save it from here, or hover over a story directly.
+        </div>
+
+        <div id="action-open-ig" class="sv-actions sv-actions--single" hidden>
+          <button id="btn-open-ig" class="sv-btn sv-btn--primary" type="button">
+            <span>Open Instagram</span>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 4h6v6" />
+              <path d="M20 4 10 14" />
+              <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" />
+            </svg>
+          </button>
+        </div>
+
+        <p id="action-feedback" class="sv-feedback" role="status" hidden></p>
+      </section>
+
+      <section class="sv-section" aria-labelledby="sec-controls">
+        <h2 id="sec-controls" class="sv-label">Story controls</h2>
+        <div class="sv-controls">
+          <div class="sv-control-row">
+            <label for="toggle-download" class="sv-control-row__left">
+              <span class="sv-control-row__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3v12" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M5 21h14" />
+                </svg>
+              </span>
+              <span class="sv-control-row__copy">
+                <span class="sv-control-row__title">Hover save toolbar</span>
+                <span class="sv-control-row__desc">Show floating download controls on stories</span>
+              </span>
+            </label>
+            <div id="download-switch"></div>
+          </div>
+
+          <div class="sv-control-row">
+            <label for="toggle-noadvance" class="sv-control-row__left">
+              <span class="sv-control-row__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="4" width="4" height="16" rx="1" />
+                  <rect x="14" y="4" width="4" height="16" rx="1" />
+                </svg>
+              </span>
+              <span class="sv-control-row__copy">
+                <span class="sv-control-row__title">Pause at story end</span>
+                <span class="sv-control-row__desc">Hold each slide instead of auto-advancing</span>
+              </span>
+            </label>
+            <div id="noadvance-switch"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="sv-footer">
+      <span class="sv-footer__note">Logged-in session · Local only</span>
+      <span id="version" class="sv-footer__ver"></span>
+    </footer>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
